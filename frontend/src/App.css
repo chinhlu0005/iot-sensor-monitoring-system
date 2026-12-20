@@ -354,3 +354,46 @@
     padding: 9px;
   }
 }
+
+.alert-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.alert-filter-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.filter-button,
+.resolve-alert-button {
+  padding: 8px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.filter-button {
+  background: #fff;
+  color: #374151;
+}
+
+.resolve-alert-button {
+  margin-top: 6px;
+  background: #2563eb;
+  color: #fff;
+  border: none;
+}
+
+.resolve-alert-button:hover {
+  background: #1d4ed8;
+}
+
+.resolve-alert-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

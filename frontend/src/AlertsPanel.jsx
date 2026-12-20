@@ -1,4 +1,4 @@
-
+```jsx
 import { useCallback, useEffect, useState } from "react";
 
 const API_BASE_URL = (
@@ -22,10 +22,16 @@ export default function AlertsPanel({ sensors = [] }) {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
+  const [unresolvedCount, setUnresolvedCount] = useState(0);
+  const [resolvedCount, setResolvedCount] = useState(0);
+  const [filter, setFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [resolvingId, setResolvingId] = useState(null);
 
-  const loadAlerts = useCallback(async () => {
+  const loadAlerts = useCallback(async (showLoading = false) => {
+    if (showLoading) setLoading(true);
+
     try {
       setError("");
 
@@ -34,12 +40,18 @@ export default function AlertsPanel({ sensors = [] }) {
         pageSize: String(PAGE_SIZE),
       });
 
+      if (filter !== "all") {
+        params.set("isResolved", filter);
+      }
+
       const response = await fetch(
         `${API_BASE_URL}/alerts?${params}`
       );
 
       if (!response.ok) {
-        throw new Error(`API cảnh báo trả về HTTP ${response.status}`);
+        throw new Error(
+          `API cảnh báo trả về HTTP ${response.status}`
+        );
       }
 
       const result = await response.json();
@@ -53,26 +65,32 @@ export default function AlertsPanel({ sensors = [] }) {
       }
 
       setAlerts(list);
-      setTotalItems(result?.totalItems ?? list.length);
-      setTotalPages(Math.max(1, Number(result?.totalPages) || 1));
+      setTotalItems(Number(result?.totalItems ?? list.length));
+      setTotalPages(
+        Math.max(1, Number(result?.totalPages) || 1)
+      );
+      setUnresolvedCount(Number(result?.unresolvedCount ?? 0));
+      setResolvedCount(Number(result?.resolvedCount ?? 0));
     } catch (err) {
-      setError(err.message || "Không thể tải danh sách cảnh báo.");
+      setError(
+        err.message || "Không thể tải danh sách cảnh báo."
+      );
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
-  }, [page]);
+  }, [page, filter]);
 
   useEffect(() => {
-    loadAlerts();
+    loadAlerts(true);
 
     const timer = window.setInterval(() => {
-      loadAlerts();
+      loadAlerts(false);
     }, 7000);
 
     return () => window.clearInterval(timer);
   }, [loadAlerts]);
 
-  function getSensorName(alert) {
+  const getSensorName = (alert) => {
     const sensorId = alert.sensorId ?? alert.SensorId;
 
     const sensor = sensors.find(
@@ -83,18 +101,54 @@ export default function AlertsPanel({ sensors = [] }) {
 
     return (
       sensor?.name ??
+      sensor?.sensorName ??
       alert.sensorName ??
-      sensorId ??
-      "Không xác định"
+      (sensorId ? `Cảm biến ${sensorId}` : "Không xác định")
     );
-  }
+  };
+
+  const resolveAlert = async (alertId) => {
+    if (!alertId || resolvingId) return;
+
+    try {
+      setResolvingId(alertId);
+      setError("");
+
+      const response = await fetch(
+        `${API_BASE_URL}/alerts/${alertId}/resolve`,
+        { method: "PATCH" }
+      );
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          result.message ||
+          `Không thể xử lý cảnh báo (HTTP ${response.status}).`
+        );
+      }
+
+      await loadAlerts(true);
+    } catch (err) {
+      setError(
+        err.message || "Không thể cập nhật trạng thái cảnh báo."
+      );
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  const changeFilter = (nextFilter) => {
+    setPage(1);
+    setFilter(nextFilter);
+  };
 
   return (
     <section className="panel">
       <div className="panel-heading">
         <div>
-          <h2>Danh sách cảnh báo</h2>
-          <p>Các cảnh báo được lấy từ Backend API</p>
+          <h2>Quản lý cảnh báo</h2>
+          <p>Theo dõi và xử lý cảnh báo từ cảm biến IoT</p>
         </div>
 
         <span className="count-badge">
@@ -102,22 +156,62 @@ export default function AlertsPanel({ sensors = [] }) {
         </span>
       </div>
 
-      {loading && (
-        <p className="message">Đang tải cảnh báo...</p>
-      )}
+      <div className="alert-summary">
+        <button
+          type="button"
+          className={
+            filter === "all"
+              ? "secondary-button"
+              : "filter-button"
+          }
+          onClick={() => changeFilter("all")}
+        >
+          Tất cả ({unresolvedCount + resolvedCount})
+        </button>
+
+        <button
+          type="button"
+          className={
+            filter === "false"
+              ? "secondary-button"
+              : "filter-button"
+          }
+          onClick={() => changeFilter("false")}
+        >
+          Chưa xử lý ({unresolvedCount})
+        </button>
+
+        <button
+          type="button"
+          className={
+            filter === "true"
+              ? "secondary-button"
+              : "filter-button"
+          }
+          onClick={() => changeFilter("true")}
+        >
+          Đã xử lý ({resolvedCount})
+        </button>
+      </div>
+
+      <p className="message">
+        Danh sách tự cập nhật mỗi 7 giây.
+      </p>
 
       {error && (
         <div className="error-message">
-          <strong>Không thể tải cảnh báo</strong>
+          <strong>Có lỗi xảy ra</strong>
           <p>{error}</p>
         </div>
       )}
 
-      {!loading && !error && alerts.length === 0 && (
-        <p className="message">Chưa có cảnh báo nào.</p>
-      )}
-
-      {!error && alerts.length > 0 && (
+      {loading ? (
+        <p className="message">Đang tải cảnh báo...</p>
+      ) : alerts.length === 0 ? (
+        <p className="message">
+          Không có cảnh báo trong danh mục này.
+        </p>
+      ) : (
         <>
           <div className="history-table-wrapper">
             <table className="history-table">
@@ -125,42 +219,81 @@ export default function AlertsPanel({ sensors = [] }) {
                 <tr>
                   <th>Cảm biến</th>
                   <th>Nội dung cảnh báo</th>
-                  <th>Giá trị</th>
                   <th>Thời gian</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác</th>
                 </tr>
               </thead>
 
               <tbody>
-                {alerts.map((alert, index) => (
-                  <tr
-                    key={
-                      alert.alertId ??
-                      alert.id ??
-                      `${alert.sensorId}-${alert.recordedAt}-${index}`
-                    }
-                  >
-                    <td>{getSensorName(alert)}</td>
+                {alerts.map((alert, index) => {
+                  const alertId = alert.alertId ?? alert.id;
+                  const isResolved =
+                    alert.isResolved ??
+                    alert.IsResolved ??
+                    false;
 
-                    <td className="text-error">
-                      {alert.message ?? alert.Message ?? "Có cảnh báo"}
-                    </td>
+                  return (
+                    <tr key={alertId ?? index}>
+                      <td>{getSensorName(alert)}</td>
 
-                    <td>
-                      {alert.actualValue ??
-                        alert.value ??
-                        alert.readingValue ??
-                        "-"}
-                    </td>
+                      <td className="text-error">
+                        {alert.message ??
+                          alert.Message ??
+                          "Vượt ngưỡng cho phép"}
+                      </td>
 
-                    <td>
-                      {formatTime(
-                        alert.recordedAt ??
-                        alert.triggeredAt ??
-                        alert.createdAt
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      <td>
+                        {formatTime(
+                          alert.recordedAt ??
+                          alert.triggeredAt ??
+                          alert.createdAt
+                        )}
+                      </td>
+
+                      <td>
+                        <span
+                          className={
+                            isResolved
+                              ? "text-success"
+                              : "text-error"
+                          }
+                        >
+                          {isResolved
+                            ? "Đã xử lý"
+                            : "Chưa xử lý"}
+                        </span>
+
+                        {isResolved && alert.resolvedAt && (
+                          <p className="message">
+                            {formatTime(alert.resolvedAt)}
+                          </p>
+                        )}
+                      </td>
+
+                      <td>
+                        {isResolved ? (
+                          <span className="text-success">
+                            Hoàn tất
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={
+                              resolvingId !== null || !alertId
+                            }
+                            onClick={() => resolveAlert(alertId)}
+                          >
+                            {resolvingId === alertId
+                              ? "Đang xử lý..."
+                              : "Đánh dấu đã xử lý"}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -188,12 +321,9 @@ export default function AlertsPanel({ sensors = [] }) {
               Trang sau
             </button>
           </div>
-
-          <p className="message">
-            Danh sách tự cập nhật mỗi 7 giây.
-          </p>
         </>
       )}
     </section>
   );
 }
+```

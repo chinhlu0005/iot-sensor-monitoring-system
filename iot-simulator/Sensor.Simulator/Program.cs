@@ -1,7 +1,8 @@
 ﻿
 using System.Net.Http.Json;
 
-const string apiUrl = "http://localhost:5000";
+var apiUrl = Environment.GetEnvironmentVariable("API_BASE_URL")
+    ?? "http://localhost:5228";
 const int intervalSeconds = 5;
 
 // Danh sách cảm biến cần giả lập

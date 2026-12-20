@@ -4,19 +4,15 @@ services:
     image: postgres:16
     container_name: iot-postgres
     restart: unless-stopped
-
     environment:
       POSTGRES_DB: iot_monitoring
       POSTGRES_USER: iot_user
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-
     ports:
       - "127.0.0.1:5433:5432"
-
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U iot_user -d iot_monitoring"]
       interval: 10s
@@ -27,23 +23,85 @@ services:
     image: rabbitmq:4-management
     container_name: iot-rabbitmq
     restart: unless-stopped
-
     environment:
       RABBITMQ_DEFAULT_USER: iot_user
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
-
     ports:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
-
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
-
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 15s
       timeout: 10s
       retries: 5
+
+  sensor-api:
+    build:
+      context: .
+      dockerfile: backend/Sensor.Api/Dockerfile
+    container_name: iot-sensor-api
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Postgres: "Host=postgres;Port=5432;Database=iot_monitoring;Username=iot_user;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Port: 5672
+      RabbitMQ__Username: iot_user
+      RabbitMQ__Password: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5228:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  monitor-worker:
+    build:
+      context: .
+      dockerfile: backend/Monitor.Worker/Dockerfile
+    container_name: iot-monitor-worker
+    restart: unless-stopped
+    environment:
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=iot_monitoring;Username=iot_user;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Port: 5672
+      RabbitMQ__Username: iot_user
+      RabbitMQ__Password: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+      RabbitMQ__QueueName: sensor.readings
+      RabbitMQ__PrefetchCount: 10
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  sensor-simulator:
+    build:
+      context: .
+      dockerfile: iot-simulator/Sensor.Simulator/Dockerfile
+    container_name: iot-sensor-simulator
+    restart: unless-stopped
+    environment:
+      API_BASE_URL: http://sensor-api:8080
+    depends_on:
+      - sensor-api
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: http://localhost:5228
+    container_name: iot-frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:80"
+    depends_on:
+      - sensor-api
 
 volumes:
   postgres_data:

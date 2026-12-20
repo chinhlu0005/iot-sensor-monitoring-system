@@ -1,3 +1,4 @@
+
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 using Sensor.Api.Services;
@@ -12,7 +13,10 @@ builder.Services.AddCors(options =>
     options.AddPolicy("FrontendPolicy", policy =>
     {
         policy
-            .WithOrigins("http://localhost:5173")
+            .WithOrigins(
+                "http://localhost:5173", // Frontend chay bang Vite
+                "http://localhost:3001"  // Frontend chay bang Docker
+            )
             .AllowAnyHeader()
             .AllowAnyMethod();
     });
@@ -61,7 +65,7 @@ if (app.Environment.IsDevelopment())
 // Trong giai doan phat trien, chua bat HTTPS
 // app.UseHttpsRedirection();
 
-// QUAN TRONG: Kich hoat CORS truoc Authorization
+// Kich hoat CORS truoc Authorization va cac endpoint
 app.UseCors("FrontendPolicy");
 
 app.UseAuthorization();

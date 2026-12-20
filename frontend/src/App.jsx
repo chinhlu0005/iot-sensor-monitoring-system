@@ -56,7 +56,26 @@ function getAlertStatus(alert) {
     return "Chưa xử lý";
   }
 
-  return alert.status ?? alert.state ?? "Đã ghi nhận";
+  const status = String(
+    alert.status ?? alert.state ?? ""
+  ).toLowerCase();
+
+  if (
+    status.includes("resolved") ||
+    status.includes("đã xử lý")
+  ) {
+    return "Đã xử lý";
+  }
+
+  if (
+    status.includes("unresolved") ||
+    status.includes("active") ||
+    status.includes("chưa xử lý")
+  ) {
+    return "Chưa xử lý";
+  }
+
+  return "Đã ghi nhận";
 }
 
 function isAlertUnresolved(alert) {
@@ -83,6 +102,13 @@ function App() {
   const [sensors, setSensors] = useState([]);
   const [readings, setReadings] = useState({});
   const [alerts, setAlerts] = useState([]);
+  const [alertTotalItems, setAlertTotalItems] = useState(0);
+  const [alertFilter, setAlertFilter] = useState("all");
+  const [alertPage, setAlertPage] = useState(1);
+  const [alertTotalPages, setAlertTotalPages] = useState(1);
+  const [unresolvedCount, setUnresolvedCount] = useState(0);
+  const [resolvedCount, setResolvedCount] = useState(0);
+  const [resolvingId, setResolvingId] = useState(null);
   const [selectedSensorId, setSelectedSensorId] = useState("");
 
   const [loading, setLoading] = useState(true);
@@ -154,25 +180,7 @@ function App() {
         }
       }
 
-      // 3. Lấy danh sách cảnh báo.
-      try {
-        const alertResult = await fetchJson(
-          `${API_BASE_URL}/alerts`
-        );
 
-        const alertList = getList(alertResult, [
-          "data",
-          "items",
-          "alerts",
-        ]);
-
-        setAlerts(alertList);
-        setAlertsError("");
-      } catch (err) {
-        setAlertsError(
-          `${err.message}. Hãy kiểm tra endpoint GET /alerts.`
-        );
-      }
     },
     []
   );
@@ -187,6 +195,75 @@ function App() {
 
     return () => window.clearInterval(timer);
   }, [loadDashboard]);
+
+  // Tải cảnh báo theo bộ lọc và phân trang của Backend.
+  const loadAlerts = useCallback(async () => {
+    try {
+      const params = new URLSearchParams({
+        page: String(alertPage),
+        pageSize: "10",
+      });
+
+      if (alertFilter !== "all") {
+        params.set("isResolved", alertFilter);
+      }
+
+      const result = await fetchJson(
+        `${API_BASE_URL}/alerts?${params.toString()}`
+      );
+
+      const list = getList(result, ["data", "items", "alerts"]);
+      setAlerts(list);
+      setAlertTotalItems(
+        Number(result?.totalItems ?? list.length) || 0
+      );
+      setAlertTotalPages(
+        Math.max(1, Number(result?.totalPages) || 1)
+      );
+      setUnresolvedCount(Number(result?.unresolvedCount ?? 0));
+      setResolvedCount(Number(result?.resolvedCount ?? 0));
+      setAlertsError("");
+    } catch (err) {
+      setAlertsError(
+        `${err.message}. Hãy kiểm tra endpoint GET /alerts.`
+      );
+    }
+  }, [alertPage, alertFilter]);
+
+  useEffect(() => {
+    loadAlerts();
+    const timer = window.setInterval(loadAlerts, REFRESH_INTERVAL);
+    return () => window.clearInterval(timer);
+  }, [loadAlerts]);
+
+  const resolveAlert = async (alertId) => {
+    if (!alertId || resolvingId !== null) return;
+
+    try {
+      setResolvingId(alertId);
+      setAlertsError("");
+
+      const response = await fetch(
+        `${API_BASE_URL}/alerts/${encodeURIComponent(alertId)}/resolve`,
+        { method: "PATCH" }
+      );
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          result.message ?? `API trả về lỗi HTTP ${response.status}`
+        );
+      }
+
+      await loadAlerts();
+    } catch (err) {
+      setAlertsError(
+        err.message || "Không thể cập nhật trạng thái cảnh báo."
+      );
+    } finally {
+      setResolvingId(null);
+    }
+  };
 
   // Chọn cảm biến đầu tiên khi tải danh sách.
   useEffect(() => {
@@ -212,8 +289,9 @@ function App() {
       String(selectedSensorId)
   );
 
-  // Đếm số cảnh báo chưa xử lý.
-  const alertCount = alerts.filter(
+  // Đếm cảnh báo chưa xử lý trong danh sách đang tải.
+  // Chỉ dùng khi Backend thực sự trả về trạng thái.
+  const unresolvedAlerts = alerts.filter(
     isAlertUnresolved
   ).length;
 
@@ -283,19 +361,21 @@ function App() {
         </article>
 
         <article className="summary-card">
-          <span>Cảnh báo cần chú ý</span>
+          <span>Tổng số cảnh báo</span>
 
           <strong
             className={
-              alertCount > 0
+              alertTotalItems > 0
                 ? "text-error"
                 : "text-success"
             }
           >
-            {alertCount}
+            {alertTotalItems}
           </strong>
 
-          <small>Cảnh báo chưa xử lý</small>
+          <small>
+            Tổng bản ghi cảnh báo từ Backend API
+          </small>
         </article>
       </section>
 
@@ -441,8 +521,43 @@ function App() {
           </div>
 
           <span className="count-badge">
-            {alerts.length} bản ghi
+            {alertTotalItems} bản ghi
           </span>
+        </div>
+
+        <div className="alert-toolbar">
+          <div className="alert-filter-buttons">
+            <button
+              type="button"
+              className={alertFilter === "all" ? "secondary-button" : "filter-button"}
+              onClick={() => {
+                setAlertFilter("all");
+                setAlertPage(1);
+              }}
+            >
+              Tất cả
+            </button>
+            <button
+              type="button"
+              className={alertFilter === "false" ? "secondary-button" : "filter-button"}
+              onClick={() => {
+                setAlertFilter("false");
+                setAlertPage(1);
+              }}
+            >
+              Chưa xử lý ({unresolvedCount})
+            </button>
+            <button
+              type="button"
+              className={alertFilter === "true" ? "secondary-button" : "filter-button"}
+              onClick={() => {
+                setAlertFilter("true");
+                setAlertPage(1);
+              }}
+            >
+              Đã xử lý ({resolvedCount})
+            </button>
+          </div>
         </div>
 
         {alertsError && (
@@ -452,7 +567,7 @@ function App() {
 
             <button
               type="button"
-              onClick={() => loadDashboard(false)}
+              onClick={loadAlerts}
             >
               Tải lại cảnh báo
             </button>
@@ -475,6 +590,7 @@ function App() {
                   <th>Giá trị</th>
                   <th>Thời gian</th>
                   <th>Trạng thái</th>
+                  <th>Thao tác</th>
                 </tr>
               </thead>
 
@@ -502,10 +618,25 @@ function App() {
                   const unresolved =
                     isAlertUnresolved(alert);
 
+                  // Ưu tiên giá trị số do API trả về; nếu API chưa có trường này,
+                  // trích giá trị và đơn vị từ thông báo cảnh báo (ví dụ: 1405.52 ppm).
+                  const valueFromMessage = message.match(
+                    /:\s*(-?\d+(?:[.,]\d+)?)\s*(ppm|%|°\s*C|deg(?:ree)?s?\s*C|C)/i
+                  );
+                  const parsedUnit = valueFromMessage?.[2]
+                    ?.replace(/\s+/g, "")
+                    .toUpperCase();
+                  const displayUnit =
+                    parsedUnit === "C" || parsedUnit === "°C" || parsedUnit?.startsWith("DEG")
+                      ? "°C"
+                      : parsedUnit;
                   const value =
                     alert.actualValue ??
                     alert.value ??
-                    alert.readingValue;
+                    alert.readingValue ??
+                    (valueFromMessage
+                      ? `${valueFromMessage[1]} ${displayUnit}`
+                      : null);
 
                   return (
                     <tr
@@ -537,19 +668,75 @@ function App() {
                       <td>
                         <span
                           className={
-                            unresolved
-                              ? "text-error"
-                              : "text-success"
+                            alert.isResolved === true
+                              ? "text-success"
+                              : unresolved
+                                ? "text-error"
+                                : ""
                           }
                         >
                           {status}
                         </span>
+                        {alert.isResolved === true && alert.resolvedAt && (
+                          <p className="message">
+                            {formatTime(alert.resolvedAt)}
+                          </p>
+                        )}
+                      </td>
+                      <td>
+                        {alert.isResolved === false ? (
+                          <button
+                            type="button"
+                            className="resolve-alert-button"
+                            disabled={
+                              resolvingId !== null ||
+                              !(alert.alertId ?? alert.id)
+                            }
+                            onClick={() =>
+                              resolveAlert(alert.alertId ?? alert.id)
+                            }
+                          >
+                            {resolvingId === (alert.alertId ?? alert.id)
+                              ? "Đang xử lý..."
+                              : "Đánh dấu đã xử lý"}
+                          </button>
+                        ) : alert.isResolved === true ? (
+                          <span className="text-success">Hoàn tất</span>
+                        ) : (
+                          <span className="message">
+                            API chưa cung cấp trạng thái xử lý
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {alerts.length > 0 && (
+          <div className="pagination">
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={alertPage <= 1}
+              onClick={() => setAlertPage((current) => current - 1)}
+            >
+              Trang trước
+            </button>
+            <span>
+              Trang {alertPage} / {alertTotalPages}
+            </span>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={alertPage >= alertTotalPages}
+              onClick={() => setAlertPage((current) => current + 1)}
+            >
+              Trang sau
+            </button>
           </div>
         )}
       </section>
