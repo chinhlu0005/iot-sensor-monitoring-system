@@ -1,4 +1,3 @@
-```jsx
 import { useCallback, useEffect, useState } from "react";
 
 const API_BASE_URL = (
@@ -326,4 +325,3 @@ export default function AlertsPanel({ sensors = [] }) {
     </section>
   );
 }
-```

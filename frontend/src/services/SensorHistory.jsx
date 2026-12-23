@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState } from "react";
 import {
   CartesianGrid,
@@ -28,20 +27,23 @@ function formatTime(value) {
     : date.toLocaleString("vi-VN");
 }
 
+// Chuyển thời gian từ input datetime-local sang ISO UTC
 function toISOString(value) {
   if (!value) return "";
 
   const date = new Date(value);
 
-  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toISOString();
 }
 
 export default function SensorHistory({ sensor }) {
-  // Bộ lọc đang nhập
+  // Bộ lọc người dùng đang nhập
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
 
-  // Bộ lọc đã áp dụng
+  // Bộ lọc đã được áp dụng
   const [appliedFrom, setAppliedFrom] = useState("");
   const [appliedTo, setAppliedTo] = useState("");
 
@@ -51,7 +53,10 @@ export default function SensorHistory({ sensor }) {
   const [totalItems, setTotalItems] = useState(0);
 
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+
+  // Tách lỗi nhập bộ lọc và lỗi gọi API
+  const [filterError, setFilterError] = useState("");
+  const [apiError, setApiError] = useState("");
 
   const sensorId = sensor?.id ?? sensor?.sensorId;
   const sensorName =
@@ -64,13 +69,16 @@ export default function SensorHistory({ sensor }) {
         setHistory([]);
         setTotalItems(0);
         setTotalPages(1);
-        setError("Không tìm thấy ID của cảm biến.");
+        setApiError("Không tìm thấy ID của cảm biến.");
         setLoading(false);
         return;
       }
 
-      if (showLoading) setLoading(true);
-      setError("");
+      if (showLoading) {
+        setLoading(true);
+      }
+
+      setApiError("");
 
       try {
         const params = new URLSearchParams({
@@ -81,46 +89,54 @@ export default function SensorHistory({ sensor }) {
         const fromISO = toISOString(appliedFrom);
         const toISO = toISOString(appliedTo);
 
-        if (fromISO) params.set("from", fromISO);
-        if (toISO) params.set("to", toISO);
+        if (fromISO) {
+          params.set("from", fromISO);
+        }
+
+        if (toISO) {
+          params.set("to", toISO);
+        }
 
         const url =
           `${API_BASE_URL}/sensors/` +
-          `${encodeURIComponent(sensorId)}/readings?${params}`;
+          `${encodeURIComponent(sensorId)}/readings?${params.toString()}`;
 
         const response = await fetch(url, { signal });
 
         if (!response.ok) {
           throw new Error(
-            `API lịch sử trả về HTTP ${response.status}`
+            `API lịch sử trả về HTTP ${response.status}.`
           );
         }
 
         const result = await response.json();
 
-        // API hiện tại trả về:
-        // { page, pageSize, totalItems, totalPages, data: [...] }
+        // Hỗ trợ API trả về mảng hoặc object phân trang
         const list = Array.isArray(result)
           ? result
           : result?.data ?? result?.items ?? [];
 
         if (!Array.isArray(list)) {
           throw new Error(
-            "Dữ liệu lịch sử không đúng định dạng danh sách."
+            "Dữ liệu lịch sử không đúng định dạng."
           );
         }
 
         setHistory(list);
-        setTotalItems(Number(result?.totalItems ?? list.length));
+        setTotalItems(
+          Number(result?.totalItems ?? list.length)
+        );
         setTotalPages(
           Math.max(1, Number(result?.totalPages) || 1)
         );
       } catch (err) {
-        // Bỏ qua lỗi khi request bị hủy do đổi trang/bộ lọc
-        // hoặc khi component được gỡ khỏi giao diện.
-        if (err.name === "AbortError") return;
+        if (err.name === "AbortError") {
+          return;
+        }
 
-        setError(err.message || "Không thể tải lịch sử dữ liệu.");
+        setApiError(
+          err.message || "Không thể tải lịch sử dữ liệu."
+        );
       } finally {
         if (showLoading && !signal?.aborted) {
           setLoading(false);
@@ -130,8 +146,8 @@ export default function SensorHistory({ sensor }) {
     [sensorId, page, appliedFrom, appliedTo]
   );
 
-  // Tải lại khi đổi cảm biến, trang hoặc bộ lọc.
-  // Đồng thời tự cập nhật dữ liệu mỗi 7 giây.
+  // Tải lịch sử khi đổi cảm biến, trang hoặc bộ lọc.
+  // Tự cập nhật dữ liệu mỗi 7 giây.
   useEffect(() => {
     const controller = new AbortController();
 
@@ -147,32 +163,62 @@ export default function SensorHistory({ sensor }) {
     };
   }, [loadHistory]);
 
+  // Kiểm tra thời gian trước khi gửi yêu cầu lên API
   function applyFilter(event) {
     event.preventDefault();
 
-    if (from && to && new Date(from) > new Date(to)) {
-      setError(
+    setFilterError("");
+
+    if (!from && !to) {
+      setAppliedFrom("");
+      setAppliedTo("");
+      setPage(1);
+      return;
+    }
+
+    const startTime = from ? new Date(from).getTime() : null;
+    const endTime = to ? new Date(to).getTime() : null;
+
+    if (
+      (from && !Number.isFinite(startTime)) ||
+      (to && !Number.isFinite(endTime))
+    ) {
+      setFilterError("Vui lòng nhập thời gian hợp lệ.");
+      return;
+    }
+
+    if (
+      from &&
+      to &&
+      startTime > endTime
+    ) {
+      setFilterError(
         "Thời gian bắt đầu phải nhỏ hơn hoặc bằng thời gian kết thúc."
       );
       return;
     }
 
-    setError("");
+    // Chỉ áp dụng bộ lọc khi thời gian hợp lệ
     setPage(1);
     setAppliedFrom(from);
     setAppliedTo(to);
   }
 
+  // Xóa bộ lọc và tải lại toàn bộ lịch sử
   function clearFilter() {
     setFrom("");
     setTo("");
     setAppliedFrom("");
     setAppliedTo("");
     setPage(1);
-    setError("");
+    setFilterError("");
+    setApiError("");
   }
 
-  // Đưa dữ liệu theo thứ tự thời gian tăng dần lên biểu đồ.
+  // Không hiển thị dữ liệu cũ khi bộ lọc không hợp lệ
+  const hasFilterError = Boolean(filterError);
+
+  // Đưa dữ liệu theo thứ tự thời gian tăng dần lên biểu đồ
   const chartData = [...history]
     .reverse()
     .map((item) => ({
@@ -189,23 +235,27 @@ export default function SensorHistory({ sensor }) {
       <div className="panel-heading">
         <div>
           <h2>Lịch sử dữ liệu: {sensorName}</h2>
-          <p>
-            Biểu đồ và dữ liệu lịch sử từ Backend API
-          </p>
+          <p>Biểu đồ và dữ liệu lịch sử từ Backend API</p>
         </div>
 
         <span className="count-badge">
-          {totalItems} bản ghi
+          {hasFilterError ? 0 : totalItems} bản ghi
         </span>
       </div>
 
-      <form className="history-filters" onSubmit={applyFilter}>
+      <form
+        className="history-filters"
+        onSubmit={applyFilter}
+      >
         <label>
           Từ thời gian
           <input
             type="datetime-local"
             value={from}
-            onChange={(event) => setFrom(event.target.value)}
+            onChange={(event) => {
+              setFrom(event.target.value);
+              setFilterError("");
+            }}
           />
         </label>
 
@@ -214,11 +264,16 @@ export default function SensorHistory({ sensor }) {
           <input
             type="datetime-local"
             value={to}
-            onChange={(event) => setTo(event.target.value)}
+            onChange={(event) => {
+              setTo(event.target.value);
+              setFilterError("");
+            }}
           />
         </label>
 
-        <button type="submit">Lọc dữ liệu</button>
+        <button type="submit">
+          Lọc dữ liệu
+        </button>
 
         <button
           type="button"
@@ -229,15 +284,36 @@ export default function SensorHistory({ sensor }) {
         </button>
       </form>
 
-      {error && (
+      {/* Lỗi nhập thời gian */}
+      {filterError && (
         <div className="error-message">
-          <strong>Không thể tải lịch sử</strong>
-          <p>{error}</p>
+          <strong>Không thể lọc dữ liệu</strong>
+          <p>{filterError}</p>
         </div>
       )}
 
-      {loading ? (
-        <p className="message">Đang tải lịch sử...</p>
+      {/* Lỗi gọi Backend API */}
+      {!filterError && apiError && (
+        <div className="error-message">
+          <strong>Không thể tải lịch sử</strong>
+          <p>{apiError}</p>
+        </div>
+      )}
+
+      {/* Khi bộ lọc sai, ẩn biểu đồ và bảng dữ liệu cũ */}
+      {hasFilterError ? (
+        <p className="message">
+          Vui lòng điều chỉnh khoảng thời gian rồi nhấn
+          "Lọc dữ liệu" để xem lịch sử.
+        </p>
+      ) : loading ? (
+        <p className="message">
+          Đang tải lịch sử...
+        </p>
+      ) : apiError ? (
+        <p className="message">
+          Không thể hiển thị dữ liệu do lỗi kết nối API.
+        </p>
       ) : history.length === 0 ? (
         <p className="message">
           Không có dữ liệu trong khoảng thời gian này.
@@ -252,10 +328,13 @@ export default function SensorHistory({ sensor }) {
                 <XAxis
                   dataKey="time"
                   tickFormatter={(value) =>
-                    new Date(value).toLocaleTimeString("vi-VN", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })
+                    new Date(value).toLocaleTimeString(
+                      "vi-VN",
+                      {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      }
+                    )
                   }
                   minTickGap={25}
                 />
@@ -263,7 +342,9 @@ export default function SensorHistory({ sensor }) {
                 <YAxis />
 
                 <Tooltip
-                  labelFormatter={(value) => formatTime(value)}
+                  labelFormatter={(value) =>
+                    formatTime(value)
+                  }
                   formatter={(value) => [
                     `${value} ${sensorUnit}`.trim(),
                     "Giá trị",
@@ -333,7 +414,9 @@ export default function SensorHistory({ sensor }) {
               className="secondary-button"
               disabled={page <= 1 || loading}
               onClick={() =>
-                setPage((current) => Math.max(1, current - 1))
+                setPage((current) =>
+                  Math.max(1, current - 1)
+                )
               }
             >
               Trang trước
@@ -346,7 +429,9 @@ export default function SensorHistory({ sensor }) {
             <button
               type="button"
               className="secondary-button"
-              disabled={page >= totalPages || loading}
+              disabled={
+                page >= totalPages || loading
+              }
               onClick={() =>
                 setPage((current) =>
                   Math.min(totalPages, current + 1)
